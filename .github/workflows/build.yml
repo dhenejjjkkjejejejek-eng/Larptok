@@ -79,19 +79,7 @@ jobs:
 
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
-          python3 - <<EOF
-import lief, sys
-# Use MachO.parse for fat binary support
-fat = lief.MachO.parse("$BINARY")
-if fat is None:
-    print("lief could not parse binary", file=sys.stderr)
-    sys.exit(1)
-for binary in fat:
-    lib = lief.MachO.DylibCommand.weak_library("@executable_path/${{ env.DYLIB_NAME }}")
-    binary.add(lib)
-fat.write("$BINARY")
-print("Injected OK into", len(list(fat)), "arch slice(s)")
-EOF
+          python3 inject.py "$BINARY" "${{ env.DYLIB_NAME }}"
 
           ldid -S "$APP/${{ env.DYLIB_NAME }}"
           ldid -S "$BINARY"
