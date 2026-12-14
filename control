@@ -1,0 +1,8 @@
+Package: com.larptok.tweak
+Name: Larptok
+Version: 1.1.0
+Architecture: iphoneos-arm64
+Description: Larp as any TikTok account — spoof identity, stats, and avatar.
+Maintainer: dontyeah
+Author: dontyeah
+Section: Tweaks
