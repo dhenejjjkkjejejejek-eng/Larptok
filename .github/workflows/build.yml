@@ -65,13 +65,17 @@ jobs:
           curl -L "$URL" -o TikTok.ipa
           echo "IPA size: $(du -sh TikTok.ipa)"
 
+      - name: Build insert_dylib
+        run: |
+          git clone --depth=1 https://github.com/Tyilo/insert_dylib
+          cd insert_dylib
+          xcodebuild -project insert_dylib.xcodeproj -configuration Release -quiet
+          echo "INSERT_DYLIB=$(pwd)/build/Release/insert_dylib" >> $GITHUB_ENV
+
       - name: Inject dylib + repack
         run: |
-          pip3 install "lief==0.13.2" --quiet --break-system-packages
-
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
-          # Get main binary from Info.plist (most reliable method)
           EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
           BINARY="$APP/$EXEC_NAME"
           echo "App: $APP"
@@ -79,7 +83,8 @@ jobs:
 
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
-          python3 inject.py "$BINARY" "${{ env.DYLIB_NAME }}"
+          "$INSERT_DYLIB" --strip-codesig --inplace \
+            "@executable_path/${{ env.DYLIB_NAME }}" "$BINARY"
 
           ldid -S "$APP/${{ env.DYLIB_NAME }}"
           ldid -S "$BINARY"
