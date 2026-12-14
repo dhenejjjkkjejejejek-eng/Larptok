@@ -14,11 +14,9 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            build-essential curl git perl \
-            libxml2 libxml2-dev \
-            unzip zip dpkg fakeroot
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl git perl unzip zip dpkg fakeroot
+          pip3 install lief
 
       - name: Install Theos
         run: |
@@ -39,6 +37,7 @@ jobs:
           dpkg-deb -x "$DEB" deb_extracted
           DYLIB=$(find deb_extracted -name "*.dylib" | head -1)
           echo "DYLIB_PATH=$DYLIB" >> $GITHUB_ENV
+          echo "DYLIB_NAME=$(basename $DYLIB)" >> $GITHUB_ENV
 
       - name: Fetch base TikTok IPA
         run: |
@@ -55,19 +54,9 @@ jobs:
           " > ipa_url.txt
           URL=$(cat ipa_url.txt)
           if [ -z "$URL" ]; then echo "ERROR: No TikTok.ipa found in releases"; exit 1; fi
+          echo "Downloading IPA from: $URL"
           curl -L "$URL" -o TikTok.ipa
           echo "IPA size: $(du -sh TikTok.ipa)"
-
-      - name: Install insert_dylib
-        run: |
-          curl -sL https://github.com/Tyilo/insert_dylib/releases/latest/download/insert_dylib \
-            -o insert_dylib 2>/dev/null || \
-          (git clone https://github.com/Tyilo/insert_dylib.git && \
-           cd insert_dylib && \
-           gcc -o ../insert_dylib src/insert_dylib/main.c src/insert_dylib/structures.c \
-               src/insert_dylib/objc.c -framework CoreFoundation 2>/dev/null || \
-           gcc -o ../insert_dylib src/insert_dylib/*.c -lxml2 -I/usr/include/libxml2)
-          chmod +x insert_dylib
 
       - name: Install ldid
         run: |
@@ -78,22 +67,33 @@ jobs:
       - name: Inject dylib + repack
         run: |
           unzip -q TikTok.ipa -d ipa_extracted
-
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
-          DYLIB_NAME=$(basename "${{ env.DYLIB_PATH }}")
-
-          cp "${{ env.DYLIB_PATH }}" "$APP/$DYLIB_NAME"
-
           BINARY=$(find "$APP" -maxdepth 1 -type f -executable | head -1)
-          ./insert_dylib --strip-codesig --inplace "@executable_path/$DYLIB_NAME" "$BINARY"
 
-          ldid -S "$APP/$DYLIB_NAME"
+          # Copy dylib into app bundle
+          cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
+
+          # Inject load command with lief
+          python3 - <<EOF
+          import lief
+          binary = lief.parse("$BINARY")
+          if binary is None:
+              raise RuntimeError("Failed to parse binary")
+          lib = lief.MachO.DylibCommand.weak_library("@executable_path/${{ env.DYLIB_NAME }}")
+          binary.add(lib)
+          binary.write("$BINARY")
+          print("Dylib injected successfully")
+          EOF
+
+          # Sign
+          ldid -S "$APP/${{ env.DYLIB_NAME }}"
           ldid -S "$BINARY"
 
+          # Repack
           cd ipa_extracted
           zip -qr ../Larptok-unsigned.ipa Payload
           cd ..
-          echo "Output size: $(du -sh Larptok-unsigned.ipa)"
+          echo "Output: $(du -sh Larptok-unsigned.ipa)"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
