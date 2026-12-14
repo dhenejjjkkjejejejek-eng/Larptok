@@ -14,7 +14,7 @@ jobs:
 
       - name: Install ldid + Theos
         run: |
-          brew install ldid
+          brew install ldid dpkg
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
