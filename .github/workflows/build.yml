@@ -25,8 +25,26 @@ jobs:
 
       - name: Download iOS SDK
         run: |
-          curl -sL https://github.com/theos/sdks/releases/download/main/iPhoneOS16.5.sdk.tar.xz \
-            | tar -xJ -C $HOME/theos/sdks/
+          # Get latest SDK release URL dynamically
+          SDK_URL=$(curl -s https://api.github.com/repos/theos/sdks/releases/latest \
+            | python3 -c "
+          import json, sys
+          r = json.load(sys.stdin)
+          for a in r['assets']:
+              if '16.5' in a['name'] and a['name'].endswith('.tar.xz'):
+                  print(a['browser_download_url'])
+                  break
+          else:
+              # fallback: grab first sdk
+              for a in r['assets']:
+                  if a['name'].endswith('.tar.xz'):
+                      print(a['browser_download_url'])
+                      break
+          ")
+          echo "SDK URL: $SDK_URL"
+          curl -L "$SDK_URL" -o sdk.tar.xz
+          file sdk.tar.xz
+          tar -xJf sdk.tar.xz -C $HOME/theos/sdks/
 
       - name: Build Larptok dylib
         env:
@@ -54,7 +72,7 @@ jobs:
           " > ipa_url.txt
           URL=$(cat ipa_url.txt)
           if [ -z "$URL" ]; then echo "ERROR: No TikTok.ipa found in releases"; exit 1; fi
-          echo "Downloading IPA from: $URL"
+          echo "Downloading IPA..."
           curl -L "$URL" -o TikTok.ipa
           echo "IPA size: $(du -sh TikTok.ipa)"
 
@@ -70,10 +88,8 @@ jobs:
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
           BINARY=$(find "$APP" -maxdepth 1 -type f -executable | head -1)
 
-          # Copy dylib into app bundle
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
-          # Inject load command with lief
           python3 - <<EOF
           import lief
           binary = lief.parse("$BINARY")
@@ -85,11 +101,9 @@ jobs:
           print("Dylib injected successfully")
           EOF
 
-          # Sign
           ldid -S "$APP/${{ env.DYLIB_NAME }}"
           ldid -S "$BINARY"
 
-          # Repack
           cd ipa_extracted
           zip -qr ../Larptok-unsigned.ipa Payload
           cd ..
