@@ -43,7 +43,7 @@ jobs:
           releases = json.load(sys.stdin)
           for rel in releases:
               for a in rel.get('assets', []):
-                  if a['name'] == 'TikTok.ipa':
+                  if a['name'].lower() == 'tiktok.ipa':
                       print(a['browser_download_url'])
                       exit()
           " > ipa_url.txt
