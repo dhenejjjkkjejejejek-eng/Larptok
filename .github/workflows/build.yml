@@ -7,50 +7,37 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential curl git perl unzip zip dpkg fakeroot
-          pip3 install lief
-
       - name: Install Theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
       - name: Download iOS SDK
         run: |
-          # Get latest SDK release URL dynamically
           SDK_URL=$(curl -s https://api.github.com/repos/theos/sdks/releases/latest \
             | python3 -c "
           import json, sys
           r = json.load(sys.stdin)
           for a in r['assets']:
               if '16.5' in a['name'] and a['name'].endswith('.tar.xz'):
-                  print(a['browser_download_url'])
-                  break
+                  print(a['browser_download_url']); break
           else:
-              # fallback: grab first sdk
               for a in r['assets']:
                   if a['name'].endswith('.tar.xz'):
-                      print(a['browser_download_url'])
-                      break
+                      print(a['browser_download_url']); break
           ")
-          echo "SDK URL: $SDK_URL"
+          echo "SDK: $SDK_URL"
           curl -L "$SDK_URL" -o sdk.tar.xz
-          file sdk.tar.xz
           tar -xJf sdk.tar.xz -C $HOME/theos/sdks/
 
       - name: Build Larptok dylib
-        env:
-          THEOS: $HOME/theos
         run: |
-          make package FINALPACKAGE=1 -j$(nproc)
+          make package FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
           DEB=$(ls packages/*.deb | head -1)
           dpkg-deb -x "$DEB" deb_extracted
           DYLIB=$(find deb_extracted -name "*.dylib" | head -1)
@@ -76,17 +63,14 @@ jobs:
           curl -L "$URL" -o TikTok.ipa
           echo "IPA size: $(du -sh TikTok.ipa)"
 
-      - name: Install ldid
-        run: |
-          curl -sL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64 \
-            -o /usr/local/bin/ldid
-          chmod +x /usr/local/bin/ldid
-
       - name: Inject dylib + repack
         run: |
+          brew install ldid
+          pip3 install lief --quiet
+
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
-          BINARY=$(find "$APP" -maxdepth 1 -type f -executable | head -1)
+          BINARY=$(find "$APP" -maxdepth 1 -type f -perm +111 | head -1)
 
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
@@ -98,7 +82,7 @@ jobs:
           lib = lief.MachO.DylibCommand.weak_library("@executable_path/${{ env.DYLIB_NAME }}")
           binary.add(lib)
           binary.write("$BINARY")
-          print("Dylib injected successfully")
+          print("Injected OK")
           EOF
 
           ldid -S "$APP/${{ env.DYLIB_NAME }}"
@@ -107,7 +91,7 @@ jobs:
           cd ipa_extracted
           zip -qr ../Larptok-unsigned.ipa Payload
           cd ..
-          echo "Output: $(du -sh Larptok-unsigned.ipa)"
+          echo "Done: $(du -sh Larptok-unsigned.ipa)"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
