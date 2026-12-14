@@ -71,20 +71,27 @@ jobs:
 
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
-          BINARY=$(find "$APP" -maxdepth 1 -type f -perm +111 | head -1)
+          # Get main binary from Info.plist (most reliable method)
+          EXEC_NAME=$(defaults read "$(pwd)/$APP/Info.plist" CFBundleExecutable)
+          BINARY="$APP/$EXEC_NAME"
+          echo "App: $APP"
+          echo "Binary: $BINARY"
 
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
           python3 - <<EOF
-          import lief
-          binary = lief.parse("$BINARY")
-          if binary is None:
-              raise RuntimeError("Failed to parse binary")
-          lib = lief.MachO.DylibCommand.weak_library("@executable_path/${{ env.DYLIB_NAME }}")
-          binary.add(lib)
-          binary.write("$BINARY")
-          print("Injected OK")
-          EOF
+import lief, sys
+# Use MachO.parse for fat binary support
+fat = lief.MachO.parse("$BINARY")
+if fat is None:
+    print("lief could not parse binary", file=sys.stderr)
+    sys.exit(1)
+for binary in fat:
+    lib = lief.MachO.DylibCommand.weak_library("@executable_path/${{ env.DYLIB_NAME }}")
+    binary.add(lib)
+fat.write("$BINARY")
+print("Injected OK into", len(list(fat)), "arch slice(s)")
+EOF
 
           ldid -S "$APP/${{ env.DYLIB_NAME }}"
           ldid -S "$BINARY"
