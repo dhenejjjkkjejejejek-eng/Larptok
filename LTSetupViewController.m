@@ -1,14 +1,18 @@
 #import "LTSetupViewController.h"
 #import "LTManager.h"
 
-// Forward declare so LTUsernameEntryVC can reference LTConfirmVC
-@class LTConfirmVC;
-
 static NSString *fmt_count(long long n) {
     if (n >= 1000000) return [NSString stringWithFormat:@"%.1fM", n / 1000000.0];
     if (n >= 1000)    return [NSString stringWithFormat:@"%.1fK", n / 1000.0];
     return [NSString stringWithFormat:@"%lld", n];
 }
+
+// ─── LTConfirmVC — declared FIRST so LTUsernameEntryVC can use it ─────────────
+
+@interface LTConfirmVC : UIViewController
+@property(nonatomic, strong) NSDictionary *userData;
+@property(nonatomic, copy)   void (^onConfirm)(NSDictionary *);
+@end
 
 // ─── Username entry ───────────────────────────────────────────────────────────
 
@@ -156,9 +160,9 @@ static NSString *fmt_count(long long n) {
 
     return @{
         @"username":   user,
-        @"nickname":   u[@"nickname"]      ?: user,
-        @"bio":        u[@"signature"]     ?: @"",
-        @"avatarURL":  u[@"avatarLarger"]  ?: u[@"avatarMedium"] ?: u[@"avatarThumb"] ?: @"",
+        @"nickname":   u[@"nickname"]     ?: user,
+        @"bio":        u[@"signature"]    ?: @"",
+        @"avatarURL":  u[@"avatarLarger"] ?: u[@"avatarMedium"] ?: u[@"avatarThumb"] ?: @"",
         @"followers":  @([stats[@"followerCount"]  longLongValue]),
         @"following":  @([stats[@"followingCount"] longLongValue]),
         @"likes":      @([stats[@"heartCount"]     longLongValue]),
@@ -176,12 +180,7 @@ static NSString *fmt_count(long long n) {
 
 @end
 
-// ─── Confirm screen ───────────────────────────────────────────────────────────
-
-@interface LTConfirmVC : UIViewController
-@property(nonatomic, strong) NSDictionary *userData;
-@property(nonatomic, copy)   void (^onConfirm)(NSDictionary *);
-@end
+// ─── LTConfirmVC implementation ───────────────────────────────────────────────
 
 @implementation LTConfirmVC {
     UIImageView *_avatar;
@@ -328,7 +327,6 @@ static NSString *fmt_count(long long n) {
 - (void)confirmed {
     NSDictionary *d = self.userData;
     [[LTManager shared] saveUserData:d];
-
     NSString *url = d[@"avatarURL"];
     if (url.length) {
         [[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:url]
@@ -356,7 +354,6 @@ static NSString *fmt_count(long long n) {
     nav.navigationBar.translucent = NO;
     nav.navigationBar.barTintColor = UIColor.blackColor;
     nav.navigationBar.tintColor = [UIColor colorWithRed:0.93 green:0.11 blue:0.14 alpha:1];
-
     entry.onUserData = ^(NSDictionary *d) { if (block) block(); };
     nav.onComplete = block;
     [parent presentViewController:nav animated:YES completion:nil];
