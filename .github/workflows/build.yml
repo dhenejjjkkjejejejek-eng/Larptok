@@ -67,7 +67,7 @@ jobs:
 
       - name: Inject dylib + repack
         run: |
-          pip3 install lief --quiet --break-system-packages
+          pip3 install "lief==0.13.2" --quiet --break-system-packages
 
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)

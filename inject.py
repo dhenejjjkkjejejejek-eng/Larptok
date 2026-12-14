@@ -11,12 +11,7 @@ if fat is None:
 
 count = 0
 for binary in fat:
-    # lief 0.13: DylibCommand.weak_library(path)
-    # lief 0.14+: DylibCommand(name, timestamp, current_version, compat_version)
-    if hasattr(lief.MachO.DylibCommand, 'weak_library'):
-        lib = lief.MachO.DylibCommand.weak_library(load_path)
-    else:
-        lib = lief.MachO.DylibCommand(load_path, 0, 0, 0)
+    lib = lief.MachO.DylibCommand.weak_library(load_path)
     binary.add(lib)
     count += 1
 
