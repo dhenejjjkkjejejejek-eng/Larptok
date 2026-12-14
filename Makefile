@@ -10,6 +10,7 @@ Larptok_CFLAGS = -fobjc-arc \
 	-Wno-deprecated-declarations \
 	-Wno-nullability-completeness \
 	-Wno-unused-function \
-	-Wno-incompatible-pointer-types
+	-Wno-incompatible-pointer-types \
+	-Wno-unused-property-ivar
 
 include $(THEOS_MAKE_PATH)/tweak.mk

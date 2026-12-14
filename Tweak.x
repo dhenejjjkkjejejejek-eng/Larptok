@@ -50,46 +50,35 @@ static AWEURLModel *lt_makeURLModel(NSString *urlString) {
 
 // ─── AWEUserModel spoof ───────────────────────────────────────────────────────
 
-static BOOL lt_isMyUser(AWEUserModel *self_) {
-    if (![[LTManager shared] isConfigured]) return NO;
+static BOOL lt_isSpoofTarget(AWEUserModel *self_) {
+    LTManager *m = [LTManager shared];
+    if (!m.isConfigured) return NO;
     NSString *realUID = [[NSUserDefaults standardUserDefaults] stringForKey:@"LT_RealUID"];
-    NSString *uid = [[LTManager shared] spoofedUsername];
-    if (!realUID.length) return YES; // before we've seen the real UID, spoof everything
-    // %orig would recurse — read the ivar directly by looking at superclass chain
-    // We key off the stored real UID vs the raw value via associated objects trick
-    return [realUID isEqualToString:objc_getAssociatedObject(self_, @selector(uniqueId))] ||
-           [realUID isEqualToString:uid]; // fallback
+    // Before we've captured real UID spoof everything; after, only spoof the real user's model
+    if (!realUID.length) return YES;
+    NSString *rawUID = objc_getAssociatedObject(self_, "lt_rawUID");
+    return !rawUID || [rawUID isEqualToString:realUID];
 }
 
 %hook AWEUserModel
-
-%new
-- (NSString *)lt_rawUniqueId {
-    return %orig;
-}
 
 - (NSString *)uniqueId {
     NSString *orig = %orig;
     NSString *realUID = [[NSUserDefaults standardUserDefaults] stringForKey:@"LT_RealUID"];
     LTManager *m = [LTManager shared];
     if (!m.isConfigured) return orig;
-    // spoof if this is the logged-in account
-    if (!realUID.length || [orig isEqualToString:realUID])
+    if (!realUID.length || [orig isEqualToString:realUID]) {
+        objc_setAssociatedObject(self, "lt_rawUID", orig, OBJC_ASSOCIATION_COPY_NONATOMIC);
         return m.spoofedUsername ?: orig;
+    }
     return orig;
 }
 
 - (NSString *)nickname {
     NSString *orig = %orig;
-    NSString *realUID = [[NSUserDefaults standardUserDefaults] stringForKey:@"LT_RealUID"];
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured) return orig;
-    NSString *myUID = [[NSUserDefaults standardUserDefaults] stringForKey:@"LT_RealUID"];
-    // We detect "my" profile by checking if uniqueId matches the real user
-    NSString *uid = [self uniqueId]; // already spoofed
-    if ([uid isEqualToString:m.spoofedUsername] || !myUID.length)
-        return m.spoofedNickname ?: orig;
-    return orig;
+    if (!lt_isSpoofTarget(self)) return orig;
+    return m.spoofedNickname ?: orig;
 }
 
 - (NSString *)socialName { return [self nickname]; }
@@ -97,51 +86,36 @@ static BOOL lt_isMyUser(AWEUserModel *self_) {
 - (NSString *)signature {
     NSString *orig = %orig;
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured) return orig;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return m.spoofedBio ?: orig;
-    return orig;
+    if (!lt_isSpoofTarget(self)) return orig;
+    return m.spoofedBio ?: orig;
 }
 
 - (long long)followerCount {
     long long orig = %orig;
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured || !m.spoofedFollowers) return orig;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return m.spoofedFollowers.longLongValue;
-    return orig;
+    if (!lt_isSpoofTarget(self) || !m.spoofedFollowers) return orig;
+    return m.spoofedFollowers.longLongValue;
 }
 
 - (long long)followingCount {
     long long orig = %orig;
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured || !m.spoofedFollowing) return orig;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return m.spoofedFollowing.longLongValue;
-    return orig;
+    if (!lt_isSpoofTarget(self) || !m.spoofedFollowing) return orig;
+    return m.spoofedFollowing.longLongValue;
 }
 
 - (long long)diggCount {
     long long orig = %orig;
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured || !m.spoofedLikes) return orig;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return m.spoofedLikes.longLongValue;
-    return orig;
+    if (!lt_isSpoofTarget(self) || !m.spoofedLikes) return orig;
+    return m.spoofedLikes.longLongValue;
 }
 
 - (long long)awemeCount {
     long long orig = %orig;
     LTManager *m = [LTManager shared];
-    if (!m.isConfigured || !m.spoofedVideoCount) return orig;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return m.spoofedVideoCount.longLongValue;
-    return orig;
+    if (!lt_isSpoofTarget(self) || !m.spoofedVideoCount) return orig;
+    return m.spoofedVideoCount.longLongValue;
 }
 
 - (AWEURLModel *)avatarThumb  { return [self lt_spoofedAvatar] ?: %orig; }
@@ -152,10 +126,8 @@ static BOOL lt_isMyUser(AWEUserModel *self_) {
 - (AWEURLModel *)lt_spoofedAvatar {
     LTManager *m = [LTManager shared];
     if (!m.isConfigured || !m.spoofedAvatarURL.length) return nil;
-    NSString *uid = [self uniqueId];
-    if ([uid isEqualToString:m.spoofedUsername])
-        return lt_makeURLModel(m.spoofedAvatarURL);
-    return nil;
+    if (!lt_isSpoofTarget(self)) return nil;
+    return lt_makeURLModel(m.spoofedAvatarURL);
 }
 
 %end
@@ -175,7 +147,7 @@ static BOOL lt_isMyUser(AWEUserModel *self_) {
 %end
 
 %hook GULAppEnvironmentUtil
-+ (BOOL)isSimulator  { return NO; }
++ (BOOL)isSimulator    { return NO; }
 + (BOOL)isFromAppStore { return YES; }
 %end
 

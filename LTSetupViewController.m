@@ -1,7 +1,8 @@
 #import "LTSetupViewController.h"
 #import "LTManager.h"
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
+// Forward declare so LTUsernameEntryVC can reference LTConfirmVC
+@class LTConfirmVC;
 
 static NSString *fmt_count(long long n) {
     if (n >= 1000000) return [NSString stringWithFormat:@"%.1fM", n / 1000000.0];
@@ -35,8 +36,6 @@ static NSString *fmt_count(long long n) {
     lbl.translatesAutoresizingMaskIntoConstraints = NO;
 
     _field = [UITextField new];
-    _field.placeholder = @"@username";
-    _field.placeholderText = nil;
     _field.attributedPlaceholder = [[NSAttributedString alloc]
         initWithString:@"@username"
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:0.5 alpha:1]}];
@@ -76,17 +75,14 @@ static NSString *fmt_count(long long n) {
         [lbl.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:60],
         [lbl.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:30],
         [lbl.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-30],
-
         [_field.topAnchor constraintEqualToAnchor:lbl.bottomAnchor constant:24],
         [_field.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:30],
         [_field.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-30],
         [_field.heightAnchor constraintEqualToConstant:52],
-
         [_btn.topAnchor constraintEqualToAnchor:_field.bottomAnchor constant:20],
         [_btn.leadingAnchor constraintEqualToAnchor:_field.leadingAnchor],
         [_btn.trailingAnchor constraintEqualToAnchor:_field.trailingAnchor],
         [_btn.heightAnchor constraintEqualToConstant:52],
-
         [_spinner.topAnchor constraintEqualToAnchor:_btn.bottomAnchor constant:30],
         [_spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
     ]];
@@ -106,7 +102,6 @@ static NSString *fmt_count(long long n) {
     [_field resignFirstResponder];
     [self setLoading:YES];
 
-    // Fetch profile page → parse __UNIVERSAL_DATA_FOR_REHYDRATION__ JSON
     NSString *urlStr = [NSString stringWithFormat:@"https://www.tiktok.com/@%@", raw];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -134,50 +129,40 @@ static NSString *fmt_count(long long n) {
     NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (!html) return nil;
 
-    // Extract JSON blob
     NSRange r = [html rangeOfString:@"__UNIVERSAL_DATA_FOR_REHYDRATION__"];
     if (r.location == NSNotFound) return nil;
     NSString *sub = [html substringFromIndex:r.location];
     NSRange eq = [sub rangeOfString:@"="];
     if (eq.location == NSNotFound) return nil;
     NSString *rest = [sub substringFromIndex:eq.location + 1];
-    // find matching brace
+
     NSUInteger braceCount = 0, start = NSNotFound;
     for (NSUInteger i = 0; i < rest.length; i++) {
         unichar c = [rest characterAtIndex:i];
         if (c == '{') { if (start == NSNotFound) start = i; braceCount++; }
         else if (c == '}') { if (--braceCount == 0) { rest = [rest substringWithRange:NSMakeRange(start, i - start + 1)]; break; } }
     }
+
     NSData *jd = [rest dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil];
     if (!root) return nil;
 
-    // Navigate: __DEFAULT_SCOPE__ → webapp.user-detail → userInfo → user
-    NSDictionary *scope = root[@"__DEFAULT_SCOPE__"];
-    NSDictionary *detail = scope[@"webapp.user-detail"];
+    NSDictionary *scope    = root[@"__DEFAULT_SCOPE__"];
+    NSDictionary *detail   = scope[@"webapp.user-detail"];
     NSDictionary *userInfo = detail[@"userInfo"];
-    NSDictionary *u = userInfo[@"user"];
-    NSDictionary *stats = userInfo[@"stats"];
+    NSDictionary *u        = userInfo[@"user"];
+    NSDictionary *stats    = userInfo[@"stats"];
     if (!u) return nil;
-
-    NSString *nickname = u[@"nickname"] ?: user;
-    NSString *avatar   = u[@"avatarLarger"] ?: u[@"avatarMedium"] ?: u[@"avatarThumb"] ?: @"";
-    NSString *bio      = u[@"signature"] ?: @"";
-
-    long long followers  = [stats[@"followerCount"]  longLongValue];
-    long long following  = [stats[@"followingCount"] longLongValue];
-    long long likes      = [stats[@"heartCount"]     longLongValue];
-    long long videos     = [stats[@"videoCount"]     longLongValue];
 
     return @{
         @"username":   user,
-        @"nickname":   nickname,
-        @"bio":        bio,
-        @"avatarURL":  avatar,
-        @"followers":  @(followers),
-        @"following":  @(following),
-        @"likes":      @(likes),
-        @"videoCount": @(videos),
+        @"nickname":   u[@"nickname"]      ?: user,
+        @"bio":        u[@"signature"]     ?: @"",
+        @"avatarURL":  u[@"avatarLarger"]  ?: u[@"avatarMedium"] ?: u[@"avatarThumb"] ?: @"",
+        @"followers":  @([stats[@"followerCount"]  longLongValue]),
+        @"following":  @([stats[@"followingCount"] longLongValue]),
+        @"likes":      @([stats[@"heartCount"]     longLongValue]),
+        @"videoCount": @([stats[@"videoCount"]     longLongValue]),
     };
 }
 
@@ -209,7 +194,6 @@ static NSString *fmt_count(long long n) {
 
     NSDictionary *d = self.userData;
 
-    // avatar
     _avatar = [UIImageView new];
     _avatar.contentMode = UIViewContentModeScaleAspectFill;
     _avatar.clipsToBounds = YES;
@@ -219,7 +203,7 @@ static NSString *fmt_count(long long n) {
 
     if ([d[@"avatarURL"] length]) {
         NSURL *url = [NSURL URLWithString:d[@"avatarURL"]];
-        [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+        [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *rsp, NSError *e) {
             if (!data) return;
             UIImage *img = [UIImage imageWithData:data];
             if (!img) return;
@@ -227,7 +211,6 @@ static NSString *fmt_count(long long n) {
         }] resume];
     }
 
-    // name label
     UILabel *name = [UILabel new];
     name.text = d[@"nickname"];
     name.textColor = UIColor.whiteColor;
@@ -242,7 +225,6 @@ static NSString *fmt_count(long long n) {
     handle.textAlignment = NSTextAlignmentCenter;
     handle.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // bio
     UILabel *bio = [UILabel new];
     bio.text = d[@"bio"];
     bio.textColor = [UIColor colorWithWhite:0.75 alpha:1];
@@ -251,11 +233,9 @@ static NSString *fmt_count(long long n) {
     bio.numberOfLines = 3;
     bio.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // stats row
-    UIStackView *stats = [self statsRowWith:d];
-    stats.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *statsRow = [self statsRowWith:d];
+    statsRow.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // buttons
     UIButton *confirm = [UIButton buttonWithType:UIButtonTypeSystem];
     [confirm setTitle:@"Yes, that's me" forState:UIControlStateNormal];
     [confirm setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -271,7 +251,7 @@ static NSString *fmt_count(long long n) {
     back.translatesAutoresizingMaskIntoConstraints = NO;
     [back addTarget:self action:@selector(goBack) forControlEvents:UIControlEventTouchUpInside];
 
-    for (UIView *v in @[_avatar, name, handle, bio, stats, confirm, back])
+    for (UIView *v in @[_avatar, name, handle, bio, statsRow, confirm, back])
         [self.view addSubview:v];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -279,28 +259,22 @@ static NSString *fmt_count(long long n) {
         [_avatar.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_avatar.widthAnchor constraintEqualToConstant:110],
         [_avatar.heightAnchor constraintEqualToConstant:110],
-
         [name.topAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:16],
         [name.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [name.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
         [name.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
-
         [handle.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:4],
         [handle.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-
         [bio.topAnchor constraintEqualToAnchor:handle.bottomAnchor constant:10],
         [bio.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:30],
         [bio.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-30],
-
-        [stats.topAnchor constraintEqualToAnchor:bio.bottomAnchor constant:20],
-        [stats.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
-        [stats.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
-
-        [confirm.topAnchor constraintEqualToAnchor:stats.bottomAnchor constant:30],
+        [statsRow.topAnchor constraintEqualToAnchor:bio.bottomAnchor constant:20],
+        [statsRow.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [statsRow.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [confirm.topAnchor constraintEqualToAnchor:statsRow.bottomAnchor constant:30],
         [confirm.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:30],
         [confirm.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-30],
         [confirm.heightAnchor constraintEqualToConstant:52],
-
         [back.topAnchor constraintEqualToAnchor:confirm.bottomAnchor constant:14],
         [back.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
     ]];
@@ -355,7 +329,6 @@ static NSString *fmt_count(long long n) {
     NSDictionary *d = self.userData;
     [[LTManager shared] saveUserData:d];
 
-    // pre-cache avatar
     NSString *url = d[@"avatarURL"];
     if (url.length) {
         [[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:url]
@@ -384,9 +357,7 @@ static NSString *fmt_count(long long n) {
     nav.navigationBar.barTintColor = UIColor.blackColor;
     nav.navigationBar.tintColor = [UIColor colorWithRed:0.93 green:0.11 blue:0.14 alpha:1];
 
-    entry.onUserData = ^(NSDictionary *d) {
-        if (block) block();
-    };
+    entry.onUserData = ^(NSDictionary *d) { if (block) block(); };
     nav.onComplete = block;
     [parent presentViewController:nav animated:YES completion:nil];
     return nav;

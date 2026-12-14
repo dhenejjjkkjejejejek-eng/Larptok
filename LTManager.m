@@ -13,23 +13,33 @@
     return s;
 }
 
-#define STRPROP(name, key) \
-- (NSString *)name { return [UD stringForKey:KEY(key)]; } \
-- (void)set##name:(NSString *)v { [UD setObject:v forKey:KEY(key)]; }
+// Use @dynamic + explicit get/set to avoid unused-ivar warnings
+@dynamic spoofedUsername, spoofedNickname, spoofedBio, spoofedAvatarURL;
+@dynamic spoofedFollowers, spoofedFollowing, spoofedLikes, spoofedVideoCount;
 
-STRPROP(spoofedUsername,  @"Username")
-STRPROP(spoofedNickname,  @"Nickname")
-STRPROP(spoofedBio,       @"Bio")
-STRPROP(spoofedAvatarURL, @"AvatarURL")
+- (NSString *)spoofedUsername  { return [UD stringForKey:KEY(@"Username")]; }
+- (void)setSpoofedUsername:(NSString *)v  { [UD setObject:v forKey:KEY(@"Username")]; }
 
-#define NUMPROP(name, key) \
-- (NSNumber *)name { return [UD objectForKey:KEY(key)]; } \
-- (void)set##name:(NSNumber *)v { [UD setObject:v forKey:KEY(key)]; }
+- (NSString *)spoofedNickname  { return [UD stringForKey:KEY(@"Nickname")]; }
+- (void)setSpoofedNickname:(NSString *)v  { [UD setObject:v forKey:KEY(@"Nickname")]; }
 
-NUMPROP(spoofedFollowers,  @"Followers")
-NUMPROP(spoofedFollowing,  @"Following")
-NUMPROP(spoofedLikes,      @"Likes")
-NUMPROP(spoofedVideoCount, @"VideoCount")
+- (NSString *)spoofedBio       { return [UD stringForKey:KEY(@"Bio")]; }
+- (void)setSpoofedBio:(NSString *)v       { [UD setObject:v forKey:KEY(@"Bio")]; }
+
+- (NSString *)spoofedAvatarURL { return [UD stringForKey:KEY(@"AvatarURL")]; }
+- (void)setSpoofedAvatarURL:(NSString *)v { [UD setObject:v forKey:KEY(@"AvatarURL")]; }
+
+- (NSNumber *)spoofedFollowers  { return [UD objectForKey:KEY(@"Followers")]; }
+- (void)setSpoofedFollowers:(NSNumber *)v  { [UD setObject:v forKey:KEY(@"Followers")]; }
+
+- (NSNumber *)spoofedFollowing  { return [UD objectForKey:KEY(@"Following")]; }
+- (void)setSpoofedFollowing:(NSNumber *)v  { [UD setObject:v forKey:KEY(@"Following")]; }
+
+- (NSNumber *)spoofedLikes      { return [UD objectForKey:KEY(@"Likes")]; }
+- (void)setSpoofedLikes:(NSNumber *)v      { [UD setObject:v forKey:KEY(@"Likes")]; }
+
+- (NSNumber *)spoofedVideoCount { return [UD objectForKey:KEY(@"VideoCount")]; }
+- (void)setSpoofedVideoCount:(NSNumber *)v { [UD setObject:v forKey:KEY(@"VideoCount")]; }
 
 - (UIImage *)spoofedAvatarImage { return _cachedAvatar; }
 - (void)setSpoofedAvatarImage:(UIImage *)img { _cachedAvatar = img; }
@@ -39,14 +49,14 @@ NUMPROP(spoofedVideoCount, @"VideoCount")
 }
 
 - (void)saveUserData:(NSDictionary *)d {
-    [UD setObject:d[@"username"]   forKey:KEY(@"Username")];
-    [UD setObject:d[@"nickname"]   forKey:KEY(@"Nickname")];
+    [UD setObject:d[@"username"]    forKey:KEY(@"Username")];
+    [UD setObject:d[@"nickname"]    forKey:KEY(@"Nickname")];
     [UD setObject:d[@"bio"] ?: @"" forKey:KEY(@"Bio")];
-    [UD setObject:d[@"avatarURL"]  forKey:KEY(@"AvatarURL")];
-    [UD setObject:d[@"followers"]  forKey:KEY(@"Followers")];
-    [UD setObject:d[@"following"]  forKey:KEY(@"Following")];
-    [UD setObject:d[@"likes"]      forKey:KEY(@"Likes")];
-    [UD setObject:d[@"videoCount"] forKey:KEY(@"VideoCount")];
+    [UD setObject:d[@"avatarURL"]   forKey:KEY(@"AvatarURL")];
+    [UD setObject:d[@"followers"]   forKey:KEY(@"Followers")];
+    [UD setObject:d[@"following"]   forKey:KEY(@"Following")];
+    [UD setObject:d[@"likes"]       forKey:KEY(@"Likes")];
+    [UD setObject:d[@"videoCount"]  forKey:KEY(@"VideoCount")];
     _cachedAvatar = nil;
 }
 
