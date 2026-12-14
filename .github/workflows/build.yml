@@ -7,24 +7,34 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential curl git perl \
+            libxml2 libxml2-dev \
+            unzip zip dpkg fakeroot
+
       - name: Install Theos
         run: |
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
       - name: Download iOS SDK
         run: |
-          curl -LO https://github.com/theos/sdks/releases/download/main/iPhoneOS16.5.sdk.tar.xz
-          tar -xf iPhoneOS16.5.sdk.tar.xz -C $HOME/theos/sdks/
+          curl -sL https://github.com/theos/sdks/releases/download/main/iPhoneOS16.5.sdk.tar.xz \
+            | tar -xJ -C $HOME/theos/sdks/
 
       - name: Build Larptok dylib
+        env:
+          THEOS: $HOME/theos
         run: |
-          make package FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
+          make package FINALPACKAGE=1 -j$(nproc)
           DEB=$(ls packages/*.deb | head -1)
           dpkg-deb -x "$DEB" deb_extracted
           DYLIB=$(find deb_extracted -name "*.dylib" | head -1)
@@ -32,13 +42,9 @@ jobs:
 
       - name: Fetch base TikTok IPA
         run: |
-          if [ -n "${{ secrets.TIKTOK_IPA_URL }}" ]; then
-            curl -L "${{ secrets.TIKTOK_IPA_URL }}" -o TikTok.ipa
-          else
-            # Try GitHub release asset
-            curl -s https://api.github.com/repos/${{ github.repository }}/releases \
-              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" | \
-            python3 -c "
+          curl -s https://api.github.com/repos/${{ github.repository }}/releases \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" | \
+          python3 -c "
           import json,sys
           releases = json.load(sys.stdin)
           for rel in releases:
@@ -47,39 +53,47 @@ jobs:
                       print(a['browser_download_url'])
                       exit()
           " > ipa_url.txt
-            URL=$(cat ipa_url.txt)
-            if [ -z "$URL" ]; then echo "No TikTok.ipa asset found!"; exit 1; fi
-            curl -L "$URL" -o TikTok.ipa
-          fi
+          URL=$(cat ipa_url.txt)
+          if [ -z "$URL" ]; then echo "ERROR: No TikTok.ipa found in releases"; exit 1; fi
+          curl -L "$URL" -o TikTok.ipa
+          echo "IPA size: $(du -sh TikTok.ipa)"
+
+      - name: Install insert_dylib
+        run: |
+          curl -sL https://github.com/Tyilo/insert_dylib/releases/latest/download/insert_dylib \
+            -o insert_dylib 2>/dev/null || \
+          (git clone https://github.com/Tyilo/insert_dylib.git && \
+           cd insert_dylib && \
+           gcc -o ../insert_dylib src/insert_dylib/main.c src/insert_dylib/structures.c \
+               src/insert_dylib/objc.c -framework CoreFoundation 2>/dev/null || \
+           gcc -o ../insert_dylib src/insert_dylib/*.c -lxml2 -I/usr/include/libxml2)
+          chmod +x insert_dylib
+
+      - name: Install ldid
+        run: |
+          curl -sL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64 \
+            -o /usr/local/bin/ldid
+          chmod +x /usr/local/bin/ldid
 
       - name: Inject dylib + repack
         run: |
-          brew install ldid
-          curl -LO https://github.com/tyilo/insert_dylib/releases/latest/download/insert_dylib
-          chmod +x insert_dylib
-
-          # Unzip IPA
-          mkdir -p Payload
           unzip -q TikTok.ipa -d ipa_extracted
 
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
           DYLIB_NAME=$(basename "${{ env.DYLIB_PATH }}")
 
-          # Copy dylib into app bundle
           cp "${{ env.DYLIB_PATH }}" "$APP/$DYLIB_NAME"
 
-          # Inject load command
-          BINARY=$(find "$APP" -maxdepth 1 -type f -perm +111 | head -1)
+          BINARY=$(find "$APP" -maxdepth 1 -type f -executable | head -1)
           ./insert_dylib --strip-codesig --inplace "@executable_path/$DYLIB_NAME" "$BINARY"
 
-          # Re-sign with ldid
           ldid -S "$APP/$DYLIB_NAME"
           ldid -S "$BINARY"
 
-          # Repackage
           cd ipa_extracted
           zip -qr ../Larptok-unsigned.ipa Payload
           cd ..
+          echo "Output size: $(du -sh Larptok-unsigned.ipa)"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
