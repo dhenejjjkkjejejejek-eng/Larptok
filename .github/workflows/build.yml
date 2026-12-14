@@ -12,28 +12,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Theos
+      - name: Install Theos (manual clone, skip SDK auto-install)
         run: |
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
       - name: Download iOS SDK
         run: |
-          SDK_URL=$(curl -s https://api.github.com/repos/theos/sdks/releases/latest \
+          SDK_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            https://api.github.com/repos/theos/sdks/releases/latest \
             | python3 -c "
           import json, sys
           r = json.load(sys.stdin)
-          for a in r['assets']:
+          for a in r.get('assets', []):
               if '16.5' in a['name'] and a['name'].endswith('.tar.xz'):
                   print(a['browser_download_url']); break
           else:
-              for a in r['assets']:
+              for a in r.get('assets', []):
                   if a['name'].endswith('.tar.xz'):
                       print(a['browser_download_url']); break
           ")
-          echo "SDK: $SDK_URL"
+          echo "SDK URL: $SDK_URL"
           curl -L "$SDK_URL" -o sdk.tar.xz
           tar -xJf sdk.tar.xz -C $HOME/theos/sdks/
+          ls $HOME/theos/sdks/
 
       - name: Build Larptok dylib
         run: |
@@ -59,14 +61,13 @@ jobs:
           " > ipa_url.txt
           URL=$(cat ipa_url.txt)
           if [ -z "$URL" ]; then echo "ERROR: No TikTok.ipa found in releases"; exit 1; fi
-          echo "Downloading IPA..."
           curl -L "$URL" -o TikTok.ipa
           echo "IPA size: $(du -sh TikTok.ipa)"
 
       - name: Inject dylib + repack
         run: |
           brew install ldid
-          pip3 install lief --quiet
+          pip3 install lief --quiet --break-system-packages
 
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
