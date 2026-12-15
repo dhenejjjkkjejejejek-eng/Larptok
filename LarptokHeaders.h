@@ -17,12 +17,9 @@
 @property(nonatomic, assign) long long followingCount;
 @property(nonatomic, assign) long long diggCount;
 @property(nonatomic, assign) long long awemeCount;
-// Larptok-added method (declared here so hooks can call it)
 - (AWEURLModel *)lt_spoofedAvatar;
 @end
 
 @interface TIKTOKProfileHeaderViewController : UIViewController
 - (AWEUserModel *)userModel;
 @end
-
-UIViewController *lt_topMostController(void);
