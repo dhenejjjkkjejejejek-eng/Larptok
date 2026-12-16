@@ -119,6 +119,49 @@ static id h_gec_currentLoginUser(id s, SEL c) {
     return o_gec_currentLoginUser ? ((id(*)(id,SEL))o_gec_currentLoginUser)(s,c) : nil;
 }
 
+// BDAccountSessionXTTToken — low-level ByteDance session/token login check
+static IMP o_bdx_isLogin;
+static BOOL h_bdx_isLogin(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) return YES;
+    return o_bdx_isLogin ? ((BOOL(*)(id,SEL))o_bdx_isLogin)(s,c) : NO;
+}
+
+// ── Journey/onboarding class discovery ──────────────────────────────────────────
+
+static void lt_discoverJourneyClasses(void) {
+    LTLog(@"=== JOURNEY DISCOVERY START ===");
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    for (unsigned int i = 0; i < count; i++) {
+        Class c = classes[i];
+        const char *cn = class_getName(c);
+        if (!cn) continue;
+        NSString *name = [NSString stringWithUTF8String:cn];
+        NSString *nl = name.lowercaseString;
+        if (![nl containsString:@"journey"] && ![nl containsString:@"onboard"] &&
+            ![nl containsString:@"nuj"]) continue;
+        NSMutableArray *hits = [NSMutableArray array];
+        for (int pass = 0; pass < 2; pass++) {
+            unsigned int mc = 0;
+            Method *ms = class_copyMethodList(pass ? c : object_getClass(c), &mc);
+            for (unsigned int j = 0; j < mc; j++) {
+                NSString *sel = NSStringFromSelector(method_getName(ms[j]));
+                NSString *sl = sel.lowercaseString;
+                if ([sl containsString:@"should"] || [sl containsString:@"need"] ||
+                    [sl containsString:@"skip"] || [sl containsString:@"show"] ||
+                    [sl containsString:@"present"] || [sl containsString:@"guest"] ||
+                    [sl containsString:@"login"] || [sl containsString:@"enabled"] ||
+                    [sl containsString:@"start"] || [sl containsString:@"run"])
+                    [hits addObject:[(pass?@"-":@"+") stringByAppendingString:sel]];
+            }
+            if (ms) free(ms);
+        }
+        if (hits.count) LTLog(@"JRNY %@ : %@", name, [hits componentsJoinedByString:@", "]);
+    }
+    if (classes) free(classes);
+    LTLog(@"=== JOURNEY DISCOVERY END ===");
+}
+
 static void lt_navigateToMainApp(void) {
     // TTKTabBarController is already the root VC — the login screen is just
     // presented modally on top of it. Dismiss all presented VCs to get back.
@@ -178,26 +221,38 @@ static void lt_baseViewDidAppear(id self, SEL _cmd, BOOL animated) {
 
     LTLog(@"VC: %@", cn);
 
-    // If setup already done, don't interfere further
-    if ([[LTManager shared] isConfigured]) return;
-
-    // Don't present setup if already presenting
-    if (lt_setupPresenting) return;
-
-    // Block any VC whose name suggests login/signup
     NSString *cnLower = cn.lowercaseString;
-    for (NSString *kw in lt_loginKeywords()) {
-        if ([cnLower containsString:kw.lowercaseString]) {
-            LTLog(@"Blocking login VC: %@", cn);
-            lt_setupPresenting = YES;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIViewController *top = lt_topMostController();
-                [LTSetupViewController presentFromViewController:top onComplete:^{
-                    lt_setupPresenting = NO;
-                    LTLog(@"Setup complete — navigating to main app");
-                    lt_navigateToMainApp();
-                }];
-            });
+
+    if (![[LTManager shared] isConfigured]) {
+        // Not configured yet: on first login/signup VC, present our setup screen
+        if (lt_setupPresenting) return;
+        for (NSString *kw in lt_loginKeywords()) {
+            if ([cnLower containsString:kw.lowercaseString]) {
+                LTLog(@"Blocking login VC (setup): %@", cn);
+                lt_setupPresenting = YES;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIViewController *top = lt_topMostController();
+                    [LTSetupViewController presentFromViewController:top onComplete:^{
+                        lt_setupPresenting = NO;
+                        LTLog(@"Setup complete — navigating to main app");
+                        lt_navigateToMainApp();
+                    }];
+                });
+                return;
+            }
+        }
+        return;
+    }
+
+    // Configured: we're faking "logged in" — any login/signup/onboarding screen
+    // must be dismissed immediately so it never sits in front of the user.
+    NSArray *hard = @[@"loginviewcontroller", @"signupviewcontroller",
+                      @"onboardingviewcontroller", @"landingviewcontroller",
+                      @"loginlanding", @"registerviewcontroller"];
+    for (NSString *k in hard) {
+        if ([cnLower containsString:k]) {
+            LTLog(@"Dismissing login VC (configured): %@", cn);
+            dispatch_async(dispatch_get_main_queue(), ^{ lt_navigateToMainApp(); });
             return;
         }
     }
@@ -452,6 +507,13 @@ static void LarptokInit(void) {
             LTLog(@"Hooked GECUserServiceImpl login gate");
         }
 
+        Class bdx = NSClassFromString(@"BDAccountSessionXTTToken");
+        if (bdx) {
+            o_bdx_isLogin = lt_swizzleInstance(bdx, NSSelectorFromString(@"isLogin"), (IMP)h_bdx_isLogin);
+            LTLog(@"Hooked BDAccountSessionXTTToken login gate");
+        }
+
+        lt_discoverJourneyClasses();
         LTLog(@"Larptok init complete");
     });
 }
