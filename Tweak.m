@@ -51,27 +51,14 @@ static BOOL lt_isSpoofTarget(id self_) {
 }
 
 static void lt_navigateToMainApp(void) {
-    // TTKTabBarController confirmed from logs; keep fallbacks just in case
-    NSArray *tabBarClasses = @[
-        @"TTKTabBarController",
-        @"AWETabBarController",
-        @"AWEMainTabBarController",
-        @"AWENewTabBarController",
-    ];
-    for (NSString *name in tabBarClasses) {
-        Class cls = NSClassFromString(name);
-        if (cls) {
-            LTLog(@"Navigating to main app via %@", name);
-            UIViewController *main = [[cls alloc] init];
-            UIWindow *win = [UIApplication sharedApplication].keyWindow;
-            [UIView transitionWithView:win duration:0.3
-                               options:UIViewAnimationOptionTransitionCrossDissolve
-                            animations:^{ win.rootViewController = main; }
-                            completion:nil];
-            return;
-        }
-    }
-    LTLog(@"WARNING: Could not find main tab bar class");
+    // TTKTabBarController is already the root VC — the login screen is just
+    // presented modally on top of it. Dismiss all presented VCs to get back.
+    UIWindow *win = [UIApplication sharedApplication].keyWindow;
+    UIViewController *root = win.rootViewController;
+    LTLog(@"Dismissing login modal, root is: %@", NSStringFromClass([root class]));
+    [root dismissViewControllerAnimated:YES completion:^{
+        LTLog(@"Login dismissed — back to main app");
+    }];
 }
 
 // ── UIApplication ──────────────────────────────────────────────────────────────
