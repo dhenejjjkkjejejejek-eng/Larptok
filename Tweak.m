@@ -252,6 +252,58 @@ static void lt_swizzleClass(Class cls, SEL sel, IMP newImp) {
     if (m) method_setImplementation(m, newImp);
 }
 
+// ── Account/login class discovery ──────────────────────────────────────────────
+// Dumps every account/login/session manager class + its login-state / current-user
+// methods so we know exactly what to hook to fake a logged-in session.
+
+static void lt_discoverAccountClasses(void) {
+    LTLog(@"=== ACCOUNT CLASS DISCOVERY START ===");
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    for (unsigned int i = 0; i < count; i++) {
+        Class c = classes[i];
+        const char *cn = class_getName(c);
+        if (!cn) continue;
+        NSString *name = [NSString stringWithUTF8String:cn];
+        NSString *nl = name.lowercaseString;
+        if (![nl containsString:@"account"] && ![nl containsString:@"loginmanager"] &&
+            ![nl containsString:@"usermanager"] && ![nl containsString:@"userservice"] &&
+            ![nl containsString:@"loginmodel"]  && ![nl containsString:@"session"]) continue;
+
+        NSMutableArray *hits = [NSMutableArray array];
+
+        unsigned int mc = 0;
+        Method *ms = class_copyMethodList(object_getClass(c), &mc); // class methods
+        for (unsigned int j = 0; j < mc; j++) {
+            NSString *sel = NSStringFromSelector(method_getName(ms[j]));
+            NSString *sl = sel.lowercaseString;
+            if ([sl containsString:@"login"] || [sl containsString:@"current"] ||
+                [sl containsString:@"activeuser"] || [sl hasPrefix:@"user"] ||
+                [sl containsString:@"signin"] || [sl containsString:@"isvalid"] ||
+                [sl containsString:@"shared"] || [sl containsString:@"instance"])
+                [hits addObject:[@"+" stringByAppendingString:sel]];
+        }
+        if (ms) free(ms);
+
+        unsigned int mc2 = 0;
+        Method *ms2 = class_copyMethodList(c, &mc2); // instance methods
+        for (unsigned int j = 0; j < mc2; j++) {
+            NSString *sel = NSStringFromSelector(method_getName(ms2[j]));
+            NSString *sl = sel.lowercaseString;
+            if ([sl containsString:@"login"] || [sl containsString:@"current"] ||
+                [sl containsString:@"activeuser"] || [sl isEqualToString:@"user"] ||
+                [sl isEqualToString:@"loginuser"] || [sl containsString:@"signin"] ||
+                [sl containsString:@"isvalid"] || [sl containsString:@"islog"])
+                [hits addObject:[@"-" stringByAppendingString:sel]];
+        }
+        if (ms2) free(ms2);
+
+        if (hits.count) LTLog(@"ACCT %@ : %@", name, [hits componentsJoinedByString:@", "]);
+    }
+    if (classes) free(classes);
+    LTLog(@"=== ACCOUNT CLASS DISCOVERY END ===");
+}
+
 // ── Constructor ────────────────────────────────────────────────────────────────
 
 __attribute__((constructor))
@@ -306,6 +358,7 @@ static void LarptokInit(void) {
         Class apmMgr = NSClassFromString(@"AWEAPMManager");
         if (apmMgr) lt_swizzleInstance(apmMgr, NSSelectorFromString(@"isJailBreak"), (IMP)lt_returnNO);
 
+        lt_discoverAccountClasses();
         LTLog(@"Larptok init complete");
     });
 }
