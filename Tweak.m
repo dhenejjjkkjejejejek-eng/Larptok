@@ -51,7 +51,9 @@ static BOOL lt_isSpoofTarget(id self_) {
 }
 
 static void lt_navigateToMainApp(void) {
+    // TTKTabBarController confirmed from logs; keep fallbacks just in case
     NSArray *tabBarClasses = @[
+        @"TTKTabBarController",
         @"AWETabBarController",
         @"AWEMainTabBarController",
         @"AWENewTabBarController",
@@ -91,20 +93,22 @@ static BOOL lt_didFinishLaunching(id self, SEL _cmd, UIApplication *app, NSDicti
     return r;
 }
 
-// ── Broad login bypass: hook ALL UIViewController viewDidAppear ────────────────
-// Logs every AWE/TT/TIKTOK VC that appears, blocks any that look like login/signup
+// ── Broad login bypass ────────────────────────────────────────────────────────
 
 static NSArray *lt_loginKeywords(void) {
     static NSArray *kw;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         kw = @[@"Login", @"Signup", @"SignUp", @"Register", @"Landing",
-               @"Auth", @"Onboard", @"Welcome", @"Start", @"Entry",
-               @"Gate", @"Account", @"Password", @"Phone", @"Email",
-               @"Verify", @"OTP", @"Code"];
+               @"Auth", @"Onboard", @"Welcome", @"Entry",
+               @"Gate", @"Password", @"Phone", @"Email",
+               @"Verify", @"OTP", @"Code", @"I18N"];
     });
     return kw;
 }
+
+// Guard: only present setup once at a time
+static BOOL lt_setupPresenting = NO;
 
 static IMP orig_baseViewDidAppear;
 static void lt_baseViewDidAppear(id self, SEL _cmd, BOOL animated) {
@@ -121,15 +125,19 @@ static void lt_baseViewDidAppear(id self, SEL _cmd, BOOL animated) {
     // If setup already done, don't interfere further
     if ([[LTManager shared] isConfigured]) return;
 
+    // Don't present setup if already presenting
+    if (lt_setupPresenting) return;
+
     // Block any VC whose name suggests login/signup
     NSString *cnLower = cn.lowercaseString;
     for (NSString *kw in lt_loginKeywords()) {
         if ([cnLower containsString:kw.lowercaseString]) {
             LTLog(@"Blocking login VC: %@", cn);
+            lt_setupPresenting = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
-                // Present our setup instead
                 UIViewController *top = lt_topMostController();
                 [LTSetupViewController presentFromViewController:top onComplete:^{
+                    lt_setupPresenting = NO;
                     LTLog(@"Setup complete — navigating to main app");
                     lt_navigateToMainApp();
                 }];
@@ -263,13 +271,11 @@ __attribute__((constructor))
 static void LarptokInit(void) {
     LTLog(@"Larptok loading — iOS %@", [[UIDevice currentDevice] systemVersion]);
 
-    // UIApplication — available immediately
     orig_didFinishLaunching = lt_swizzleInstance(
         [UIApplication class],
         @selector(application:didFinishLaunchingWithOptions:),
         (IMP)lt_didFinishLaunching);
 
-    // Hook base UIViewController to catch all login screens by keyword
     orig_baseViewDidAppear = lt_swizzleInstance(
         [UIViewController class],
         @selector(viewDidAppear:),
