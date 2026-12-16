@@ -50,9 +50,7 @@ static BOOL lt_isSpoofTarget(id self_) {
     return !rawUID || [rawUID isEqualToString:realUID];
 }
 
-// Navigate to TikTok's main tab bar (guest mode, no login required)
 static void lt_navigateToMainApp(void) {
-    // Try known main tab bar class names
     NSArray *tabBarClasses = @[
         @"AWETabBarController",
         @"AWEMainTabBarController",
@@ -93,14 +91,52 @@ static BOOL lt_didFinishLaunching(id self, SEL _cmd, UIApplication *app, NSDicti
     return r;
 }
 
-// ── Login/signup bypass ────────────────────────────────────────────────────────
+// ── Broad login bypass: hook ALL UIViewController viewDidAppear ────────────────
+// Logs every AWE/TT/TIKTOK VC that appears, blocks any that look like login/signup
 
-static void lt_loginVCViewDidAppear(id self, SEL _cmd, BOOL animated) {
-    // Intentionally skip calling orig — block this VC from showing
-    LTLog(@"Blocked login VC: %@", NSStringFromClass([self class]));
-    dispatch_async(dispatch_get_main_queue(), ^{
-        lt_navigateToMainApp();
+static NSArray *lt_loginKeywords(void) {
+    static NSArray *kw;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        kw = @[@"Login", @"Signup", @"SignUp", @"Register", @"Landing",
+               @"Auth", @"Onboard", @"Welcome", @"Start", @"Entry",
+               @"Gate", @"Account", @"Password", @"Phone", @"Email",
+               @"Verify", @"OTP", @"Code"];
     });
+    return kw;
+}
+
+static IMP orig_baseViewDidAppear;
+static void lt_baseViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    ((void(*)(id,SEL,BOOL))orig_baseViewDidAppear)(self, _cmd, animated);
+
+    NSString *cn = NSStringFromClass([self class]);
+
+    // Only care about TikTok's own classes
+    if (![cn hasPrefix:@"AWE"] && ![cn hasPrefix:@"TT"] &&
+        ![cn hasPrefix:@"TIKTOK"] && ![cn hasPrefix:@"Musically"]) return;
+
+    LTLog(@"VC: %@", cn);
+
+    // If setup already done, don't interfere further
+    if ([[LTManager shared] isConfigured]) return;
+
+    // Block any VC whose name suggests login/signup
+    NSString *cnLower = cn.lowercaseString;
+    for (NSString *kw in lt_loginKeywords()) {
+        if ([cnLower containsString:kw.lowercaseString]) {
+            LTLog(@"Blocking login VC: %@", cn);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // Present our setup instead
+                UIViewController *top = lt_topMostController();
+                [LTSetupViewController presentFromViewController:top onComplete:^{
+                    LTLog(@"Setup complete — navigating to main app");
+                    lt_navigateToMainApp();
+                }];
+            });
+            return;
+        }
+    }
 }
 
 // ── TIKTOKProfileHeaderViewController ─────────────────────────────────────────
@@ -233,35 +269,20 @@ static void LarptokInit(void) {
         @selector(application:didFinishLaunchingWithOptions:),
         (IMP)lt_didFinishLaunching);
 
+    // Hook base UIViewController to catch all login screens by keyword
+    orig_baseViewDidAppear = lt_swizzleInstance(
+        [UIViewController class],
+        @selector(viewDidAppear:),
+        (IMP)lt_baseViewDidAppear);
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 
-        // ── Block login/signup screens ────────────────────────────────────────
-        NSArray *loginClassNames = @[
-            @"AWELandingPageViewController",
-            @"AWELoginViewController",
-            @"AWELoginLandingViewController",
-            @"AWESignUpViewController",
-            @"AWELoginRootViewController",
-            @"AWELoginNavigationController",
-            @"AWEDiscoverLoginViewController",
-            @"AWEProfileLoginViewController",
-        ];
-        for (NSString *name in loginClassNames) {
-            Class cls = NSClassFromString(name);
-            if (cls) {
-                lt_swizzleInstance(cls, @selector(viewDidAppear:), (IMP)lt_loginVCViewDidAppear);
-                LTLog(@"Hooked login class: %@", name);
-            }
-        }
-
-        // ── Profile VC ────────────────────────────────────────────────────────
         Class profileVC = NSClassFromString(@"TIKTOKProfileHeaderViewController");
         if (profileVC) {
             orig_viewWillAppear = lt_swizzleInstance(profileVC, @selector(viewWillAppear:), (IMP)lt_viewWillAppear);
             LTLog(@"Hooked TIKTOKProfileHeaderViewController");
         }
 
-        // ── AWEUserModel ──────────────────────────────────────────────────────
         Class userModel = NSClassFromString(@"AWEUserModel");
         if (userModel) {
             orig_uniqueId       = lt_swizzleInstance(userModel, @selector(uniqueId),       (IMP)lt_uniqueId);
@@ -277,25 +298,18 @@ static void LarptokInit(void) {
             orig_avatarLarger   = lt_swizzleInstance(userModel, @selector(avatarLarger),   (IMP)lt_avatarLarger);
             class_addMethod(userModel, @selector(lt_spoofedAvatar), (IMP)lt_spoofedAvatar_imp, "@@:");
             LTLog(@"Hooked AWEUserModel");
-        } else {
-            LTLog(@"WARNING: AWEUserModel not found yet");
         }
 
-        // ── Jailbreak bypasses ────────────────────────────────────────────────
         Class bdaHelper = NSClassFromString(@"BDADeviceHelper");
         if (bdaHelper) lt_swizzleClass(bdaHelper, NSSelectorFromString(@"isJailBroken"), (IMP)lt_returnNO);
-
         lt_swizzleInstance([UIDevice class], NSSelectorFromString(@"btd_isJailBroken"), (IMP)lt_returnNO);
-
         Class ttInstall = NSClassFromString(@"TTInstallUtil");
         if (ttInstall) lt_swizzleClass(ttInstall, NSSelectorFromString(@"isJailBroken"), (IMP)lt_returnNO);
-
         Class gulEnv = NSClassFromString(@"GULAppEnvironmentUtil");
         if (gulEnv) {
             lt_swizzleClass(gulEnv, NSSelectorFromString(@"isSimulator"),    (IMP)lt_returnNO);
             lt_swizzleClass(gulEnv, NSSelectorFromString(@"isFromAppStore"), (IMP)lt_returnYES);
         }
-
         Class apmMgr = NSClassFromString(@"AWEAPMManager");
         if (apmMgr) lt_swizzleInstance(apmMgr, NSSelectorFromString(@"isJailBreak"), (IMP)lt_returnNO);
 
