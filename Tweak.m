@@ -6,6 +6,29 @@
 #import "LTManager.h"
 #import "LTSetupViewController.h"
 
+// ── Logging ───────────────────────────────────────────────────────────────────
+
+static void LTLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[Larptok] %@", msg);
+    NSString *dir  = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = [dir stringByAppendingPathComponent:@"larptok.log"];
+    NSString *line = [NSString stringWithFormat:@"%@  %@\n", [NSDate date], msg];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) {
+        [line writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    } else {
+        [fh seekToEndOfFile];
+        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
 static UIViewController *lt_topMostController(void) {
     UIViewController *vc = [UIApplication sharedApplication].keyWindow.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
@@ -27,18 +50,57 @@ static BOOL lt_isSpoofTarget(id self_) {
     return !rawUID || [rawUID isEqualToString:realUID];
 }
 
+// Navigate to TikTok's main tab bar (guest mode, no login required)
+static void lt_navigateToMainApp(void) {
+    // Try known main tab bar class names
+    NSArray *tabBarClasses = @[
+        @"AWETabBarController",
+        @"AWEMainTabBarController",
+        @"AWENewTabBarController",
+    ];
+    for (NSString *name in tabBarClasses) {
+        Class cls = NSClassFromString(name);
+        if (cls) {
+            LTLog(@"Navigating to main app via %@", name);
+            UIViewController *main = [[cls alloc] init];
+            UIWindow *win = [UIApplication sharedApplication].keyWindow;
+            [UIView transitionWithView:win duration:0.3
+                               options:UIViewAnimationOptionTransitionCrossDissolve
+                            animations:^{ win.rootViewController = main; }
+                            completion:nil];
+            return;
+        }
+    }
+    LTLog(@"WARNING: Could not find main tab bar class");
+}
+
 // ── UIApplication ──────────────────────────────────────────────────────────────
 
 static IMP orig_didFinishLaunching;
 static BOOL lt_didFinishLaunching(id self, SEL _cmd, UIApplication *app, NSDictionary *opts) {
+    LTLog(@"didFinishLaunching — isConfigured=%d", [[LTManager shared] isConfigured]);
     BOOL r = ((BOOL(*)(id,SEL,UIApplication*,NSDictionary*))orig_didFinishLaunching)(self, _cmd, app, opts);
     if (![[LTManager shared] isConfigured]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            LTLog(@"Presenting setup screen");
             UIViewController *top = lt_topMostController();
-            [LTSetupViewController presentFromViewController:top onComplete:^{}];
+            [LTSetupViewController presentFromViewController:top onComplete:^{
+                LTLog(@"Setup complete — navigating to main app");
+                lt_navigateToMainApp();
+            }];
         });
     }
     return r;
+}
+
+// ── Login/signup bypass ────────────────────────────────────────────────────────
+
+static void lt_loginVCViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    // Intentionally skip calling orig — block this VC from showing
+    LTLog(@"Blocked login VC: %@", NSStringFromClass([self class]));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        lt_navigateToMainApp();
+    });
 }
 
 // ── TIKTOKProfileHeaderViewController ─────────────────────────────────────────
@@ -50,6 +112,7 @@ static void lt_viewWillAppear(id self, SEL _cmd, BOOL animated) {
     NSString *uid = ((NSString*(*)(id,SEL))objc_msgSend)(u, NSSelectorFromString(@"uniqueId"));
     if (uid.length && ![uid isEqualToString:[LTManager shared].spoofedUsername]) {
         [[NSUserDefaults standardUserDefaults] setObject:uid forKey:@"LT_RealUID"];
+        LTLog(@"Captured real UID: %@", uid);
     }
 }
 
@@ -124,25 +187,25 @@ static AWEURLModel* lt_spoofedAvatar_imp(id self, SEL _cmd) {
 
 static IMP orig_avatarThumb;
 static AWEURLModel* lt_avatarThumb(id self, SEL _cmd) {
-    AWEURLModel *spoofed = lt_spoofedAvatar_imp(self, _cmd);
-    return spoofed ?: ((AWEURLModel*(*)(id,SEL))orig_avatarThumb)(self, _cmd);
+    AWEURLModel *s = lt_spoofedAvatar_imp(self, _cmd);
+    return s ?: ((AWEURLModel*(*)(id,SEL))orig_avatarThumb)(self, _cmd);
 }
 
 static IMP orig_avatarMedium;
 static AWEURLModel* lt_avatarMedium(id self, SEL _cmd) {
-    AWEURLModel *spoofed = lt_spoofedAvatar_imp(self, _cmd);
-    return spoofed ?: ((AWEURLModel*(*)(id,SEL))orig_avatarMedium)(self, _cmd);
+    AWEURLModel *s = lt_spoofedAvatar_imp(self, _cmd);
+    return s ?: ((AWEURLModel*(*)(id,SEL))orig_avatarMedium)(self, _cmd);
 }
 
 static IMP orig_avatarLarger;
 static AWEURLModel* lt_avatarLarger(id self, SEL _cmd) {
-    AWEURLModel *spoofed = lt_spoofedAvatar_imp(self, _cmd);
-    return spoofed ?: ((AWEURLModel*(*)(id,SEL))orig_avatarLarger)(self, _cmd);
+    AWEURLModel *s = lt_spoofedAvatar_imp(self, _cmd);
+    return s ?: ((AWEURLModel*(*)(id,SEL))orig_avatarLarger)(self, _cmd);
 }
 
 // ── Jailbreak bypasses ─────────────────────────────────────────────────────────
 
-static BOOL lt_returnNO(id self, SEL _cmd) { return NO; }
+static BOOL lt_returnNO(id self, SEL _cmd)  { return NO;  }
 static BOOL lt_returnYES(id self, SEL _cmd) { return YES; }
 
 // ── Swizzle helpers ────────────────────────────────────────────────────────────
@@ -158,40 +221,67 @@ static void lt_swizzleClass(Class cls, SEL sel, IMP newImp) {
     if (m) method_setImplementation(m, newImp);
 }
 
-// ── Init ───────────────────────────────────────────────────────────────────────
+// ── Constructor ────────────────────────────────────────────────────────────────
 
 __attribute__((constructor))
 static void LarptokInit(void) {
+    LTLog(@"Larptok loading — iOS %@", [[UIDevice currentDevice] systemVersion]);
+
     // UIApplication — available immediately
     orig_didFinishLaunching = lt_swizzleInstance(
         [UIApplication class],
         @selector(application:didFinishLaunchingWithOptions:),
         (IMP)lt_didFinishLaunching);
 
-    // TikTok classes load after the binary — delay slightly
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 
-        Class profileVC = NSClassFromString(@"TIKTOKProfileHeaderViewController");
-        if (profileVC)
-            orig_viewWillAppear = lt_swizzleInstance(profileVC, @selector(viewWillAppear:), (IMP)lt_viewWillAppear);
-
-        Class userModel = NSClassFromString(@"AWEUserModel");
-        if (userModel) {
-            orig_uniqueId      = lt_swizzleInstance(userModel, @selector(uniqueId),      (IMP)lt_uniqueId);
-            orig_nickname      = lt_swizzleInstance(userModel, @selector(nickname),      (IMP)lt_nickname);
-            orig_socialName    = lt_swizzleInstance(userModel, @selector(socialName),    (IMP)lt_socialName);
-            orig_signature     = lt_swizzleInstance(userModel, @selector(signature),     (IMP)lt_signature);
-            orig_followerCount = lt_swizzleInstance(userModel, @selector(followerCount), (IMP)lt_followerCount);
-            orig_followingCount= lt_swizzleInstance(userModel, @selector(followingCount),(IMP)lt_followingCount);
-            orig_diggCount     = lt_swizzleInstance(userModel, @selector(diggCount),     (IMP)lt_diggCount);
-            orig_awemeCount    = lt_swizzleInstance(userModel, @selector(awemeCount),    (IMP)lt_awemeCount);
-            orig_avatarThumb   = lt_swizzleInstance(userModel, @selector(avatarThumb),   (IMP)lt_avatarThumb);
-            orig_avatarMedium  = lt_swizzleInstance(userModel, @selector(avatarMedium),  (IMP)lt_avatarMedium);
-            orig_avatarLarger  = lt_swizzleInstance(userModel, @selector(avatarLarger),  (IMP)lt_avatarLarger);
-            class_addMethod(userModel, @selector(lt_spoofedAvatar), (IMP)lt_spoofedAvatar_imp, "@@:");
+        // ── Block login/signup screens ────────────────────────────────────────
+        NSArray *loginClassNames = @[
+            @"AWELandingPageViewController",
+            @"AWELoginViewController",
+            @"AWELoginLandingViewController",
+            @"AWESignUpViewController",
+            @"AWELoginRootViewController",
+            @"AWELoginNavigationController",
+            @"AWEDiscoverLoginViewController",
+            @"AWEProfileLoginViewController",
+        ];
+        for (NSString *name in loginClassNames) {
+            Class cls = NSClassFromString(name);
+            if (cls) {
+                lt_swizzleInstance(cls, @selector(viewDidAppear:), (IMP)lt_loginVCViewDidAppear);
+                LTLog(@"Hooked login class: %@", name);
+            }
         }
 
-        // Jailbreak bypasses
+        // ── Profile VC ────────────────────────────────────────────────────────
+        Class profileVC = NSClassFromString(@"TIKTOKProfileHeaderViewController");
+        if (profileVC) {
+            orig_viewWillAppear = lt_swizzleInstance(profileVC, @selector(viewWillAppear:), (IMP)lt_viewWillAppear);
+            LTLog(@"Hooked TIKTOKProfileHeaderViewController");
+        }
+
+        // ── AWEUserModel ──────────────────────────────────────────────────────
+        Class userModel = NSClassFromString(@"AWEUserModel");
+        if (userModel) {
+            orig_uniqueId       = lt_swizzleInstance(userModel, @selector(uniqueId),       (IMP)lt_uniqueId);
+            orig_nickname       = lt_swizzleInstance(userModel, @selector(nickname),       (IMP)lt_nickname);
+            orig_socialName     = lt_swizzleInstance(userModel, @selector(socialName),     (IMP)lt_socialName);
+            orig_signature      = lt_swizzleInstance(userModel, @selector(signature),      (IMP)lt_signature);
+            orig_followerCount  = lt_swizzleInstance(userModel, @selector(followerCount),  (IMP)lt_followerCount);
+            orig_followingCount = lt_swizzleInstance(userModel, @selector(followingCount), (IMP)lt_followingCount);
+            orig_diggCount      = lt_swizzleInstance(userModel, @selector(diggCount),      (IMP)lt_diggCount);
+            orig_awemeCount     = lt_swizzleInstance(userModel, @selector(awemeCount),     (IMP)lt_awemeCount);
+            orig_avatarThumb    = lt_swizzleInstance(userModel, @selector(avatarThumb),    (IMP)lt_avatarThumb);
+            orig_avatarMedium   = lt_swizzleInstance(userModel, @selector(avatarMedium),   (IMP)lt_avatarMedium);
+            orig_avatarLarger   = lt_swizzleInstance(userModel, @selector(avatarLarger),   (IMP)lt_avatarLarger);
+            class_addMethod(userModel, @selector(lt_spoofedAvatar), (IMP)lt_spoofedAvatar_imp, "@@:");
+            LTLog(@"Hooked AWEUserModel");
+        } else {
+            LTLog(@"WARNING: AWEUserModel not found yet");
+        }
+
+        // ── Jailbreak bypasses ────────────────────────────────────────────────
         Class bdaHelper = NSClassFromString(@"BDADeviceHelper");
         if (bdaHelper) lt_swizzleClass(bdaHelper, NSSelectorFromString(@"isJailBroken"), (IMP)lt_returnNO);
 
@@ -208,5 +298,7 @@ static void LarptokInit(void) {
 
         Class apmMgr = NSClassFromString(@"AWEAPMManager");
         if (apmMgr) lt_swizzleInstance(apmMgr, NSSelectorFromString(@"isJailBreak"), (IMP)lt_returnNO);
+
+        LTLog(@"Larptok init complete");
     });
 }

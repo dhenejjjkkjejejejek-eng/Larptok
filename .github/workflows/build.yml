@@ -72,7 +72,7 @@ jobs:
           xcodebuild -project insert_dylib.xcodeproj -configuration Release -quiet
           echo "INSERT_DYLIB=$(pwd)/build/Release/insert_dylib" >> $GITHUB_ENV
 
-      - name: Inject dylib + repack
+      - name: Inject dylib + patch plist + repack
         run: |
           unzip -q TikTok.ipa -d ipa_extracted
           APP=$(find ipa_extracted/Payload -maxdepth 1 -name "*.app" | head -1)
@@ -80,6 +80,13 @@ jobs:
           BINARY="$APP/$EXEC_NAME"
           echo "App: $APP"
           echo "Binary: $BINARY"
+
+          # Patch Info.plist: enable Files app access so larptok.log is readable
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$APP/Info.plist" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$APP/Info.plist" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$APP/Info.plist"
+          echo "Patched Info.plist for Files app access"
 
           cp "${{ env.DYLIB_PATH }}" "$APP/${{ env.DYLIB_NAME }}"
 
