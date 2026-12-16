@@ -126,6 +126,21 @@ static BOOL h_bdx_isLogin(id s, SEL c) {
     return o_bdx_isLogin ? ((BOOL(*)(id,SEL))o_bdx_isLogin)(s,c) : NO;
 }
 
+// TTKNUJLoginComponentProvider — New User Journey login panel component.
+// Returning NO from canRun stops the journey from ever running the login step.
+static IMP o_nujlogin_canRun;
+static BOOL h_nujlogin_canRun(id s, SEL c, id a1, id a2) {
+    if ([[LTManager shared] isConfigured]) { LTLog(@"Blocked NUJ login component"); return NO; }
+    return o_nujlogin_canRun ? ((BOOL(*)(id,SEL,id,id))o_nujlogin_canRun)(s,c,a1,a2) : NO;
+}
+
+// TIKTOKOnboardingPresentHelper — presents the onboarding login panel.
+static IMP o_onboard_present;
+static void h_onboard_present(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) { LTLog(@"Blocked onboarding present"); return; }
+    if (o_onboard_present) ((void(*)(id,SEL))o_onboard_present)(s,c);
+}
+
 // ── Journey/onboarding class discovery ──────────────────────────────────────────
 
 static void lt_discoverJourneyClasses(void) {
@@ -513,7 +528,21 @@ static void LarptokInit(void) {
             LTLog(@"Hooked BDAccountSessionXTTToken login gate");
         }
 
-        lt_discoverJourneyClasses();
+        // ── Block the New User Journey login step ─────────────────────────────
+        Class nujLogin = NSClassFromString(@"TTKNUJLoginComponentProvider");
+        if (nujLogin) {
+            o_nujlogin_canRun = lt_swizzleInstance(nujLogin, NSSelectorFromString(@"canRun:context:"), (IMP)h_nujlogin_canRun);
+            LTLog(@"Hooked TTKNUJLoginComponentProvider");
+        } else {
+            LTLog(@"WARNING: TTKNUJLoginComponentProvider not found");
+        }
+
+        Class onboard = NSClassFromString(@"TIKTOKOnboardingPresentHelper");
+        if (onboard) {
+            o_onboard_present = lt_swizzleInstance(onboard, NSSelectorFromString(@"present"), (IMP)h_onboard_present);
+            LTLog(@"Hooked TIKTOKOnboardingPresentHelper");
+        }
+
         LTLog(@"Larptok init complete");
     });
 }
