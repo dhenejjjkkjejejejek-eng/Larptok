@@ -44,10 +44,79 @@ static AWEURLModel *lt_makeURLModel(NSString *urlString) {
 static BOOL lt_isSpoofTarget(id self_) {
     LTManager *m = [LTManager shared];
     if (!m.isConfigured) return NO;
+    if (objc_getAssociatedObject(self_, "lt_fakeUser")) return YES;
     NSString *realUID = [[NSUserDefaults standardUserDefaults] stringForKey:@"LT_RealUID"];
     if (!realUID.length) return YES;
     NSString *rawUID = objc_getAssociatedObject(self_, "lt_rawUID");
     return !rawUID || [rawUID isEqualToString:realUID];
+}
+
+// ── Fake logged-in user ─────────────────────────────────────────────────────────
+
+static id lt_cachedFakeUser = nil;
+static id lt_fakeUser(void) {
+    if (![[LTManager shared] isConfigured]) return nil;
+    if (lt_cachedFakeUser) return lt_cachedFakeUser;
+    LTManager *m = [LTManager shared];
+    Class cls = NSClassFromString(@"AWEUserModel");
+    if (!cls) return nil;
+    id u = [cls new];
+    objc_setAssociatedObject(u, "lt_fakeUser", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSDictionary *kv = @{
+        @"uniqueId":  m.spoofedUsername ?: @"user",
+        @"nickname":  m.spoofedNickname ?: @"",
+        @"signature": m.spoofedBio ?: @"",
+        @"userID":    @"88888888888",
+        @"uid":       @"88888888888",
+        @"secUID":    @"lt_fake_secuid",
+    };
+    for (NSString *k in kv) { @try { [u setValue:kv[k] forKey:k]; } @catch (__unused NSException *e) {} }
+    @try { [u setValue:@(m.spoofedFollowers.longLongValue)  forKey:@"followerCount"];  } @catch (__unused NSException *e) {}
+    @try { [u setValue:@(m.spoofedFollowing.longLongValue)  forKey:@"followingCount"]; } @catch (__unused NSException *e) {}
+    @try { [u setValue:@(m.spoofedLikes.longLongValue)      forKey:@"diggCount"];      } @catch (__unused NSException *e) {}
+    @try { [u setValue:@(m.spoofedVideoCount.longLongValue) forKey:@"awemeCount"];     } @catch (__unused NSException *e) {}
+    lt_cachedFakeUser = u;
+    LTLog(@"Built fake user: %@", m.spoofedUsername);
+    return u;
+}
+
+// ── Account login-gate hooks (force logged-in + return fake user) ──────────────
+
+// AWEACCUserServiceImpl
+static IMP o_acc_isLogin, o_acc_isUserLogin, o_acc_currentLoginUserModel;
+static BOOL h_acc_isLogin(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) return YES;
+    return o_acc_isLogin ? ((BOOL(*)(id,SEL))o_acc_isLogin)(s,c) : NO;
+}
+static BOOL h_acc_isUserLogin(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) return YES;
+    return o_acc_isUserLogin ? ((BOOL(*)(id,SEL))o_acc_isUserLogin)(s,c) : NO;
+}
+static id h_acc_currentLoginUserModel(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) { id f = lt_fakeUser(); if (f) return f; }
+    return o_acc_currentLoginUserModel ? ((id(*)(id,SEL))o_acc_currentLoginUserModel)(s,c) : nil;
+}
+
+// HTSAccountService
+static IMP o_hts_isLogin, o_hts_currentAccountUser;
+static BOOL h_hts_isLogin(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) return YES;
+    return o_hts_isLogin ? ((BOOL(*)(id,SEL))o_hts_isLogin)(s,c) : NO;
+}
+static id h_hts_currentAccountUser(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) { id f = lt_fakeUser(); if (f) return f; }
+    return o_hts_currentAccountUser ? ((id(*)(id,SEL))o_hts_currentAccountUser)(s,c) : nil;
+}
+
+// GECUserServiceImpl
+static IMP o_gec_isLogin, o_gec_currentLoginUser;
+static BOOL h_gec_isLogin(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) return YES;
+    return o_gec_isLogin ? ((BOOL(*)(id,SEL))o_gec_isLogin)(s,c) : NO;
+}
+static id h_gec_currentLoginUser(id s, SEL c) {
+    if ([[LTManager shared] isConfigured]) { id f = lt_fakeUser(); if (f) return f; }
+    return o_gec_currentLoginUser ? ((id(*)(id,SEL))o_gec_currentLoginUser)(s,c) : nil;
 }
 
 static void lt_navigateToMainApp(void) {
@@ -358,7 +427,31 @@ static void LarptokInit(void) {
         Class apmMgr = NSClassFromString(@"AWEAPMManager");
         if (apmMgr) lt_swizzleInstance(apmMgr, NSSelectorFromString(@"isJailBreak"), (IMP)lt_returnNO);
 
-        lt_discoverAccountClasses();
+        // ── Fake logged-in session ────────────────────────────────────────────
+        Class acc = NSClassFromString(@"AWEACCUserServiceImpl");
+        if (acc) {
+            o_acc_isLogin              = lt_swizzleInstance(acc, NSSelectorFromString(@"isLogin"),              (IMP)h_acc_isLogin);
+            o_acc_isUserLogin          = lt_swizzleInstance(acc, NSSelectorFromString(@"isUserLogin"),          (IMP)h_acc_isUserLogin);
+            o_acc_currentLoginUserModel= lt_swizzleInstance(acc, NSSelectorFromString(@"currentLoginUserModel"),(IMP)h_acc_currentLoginUserModel);
+            LTLog(@"Hooked AWEACCUserServiceImpl login gate");
+        } else {
+            LTLog(@"WARNING: AWEACCUserServiceImpl not found");
+        }
+
+        Class hts = NSClassFromString(@"HTSAccountService");
+        if (hts) {
+            o_hts_isLogin           = lt_swizzleInstance(hts, NSSelectorFromString(@"isLogin"),           (IMP)h_hts_isLogin);
+            o_hts_currentAccountUser= lt_swizzleInstance(hts, NSSelectorFromString(@"currentAccountUser"),(IMP)h_hts_currentAccountUser);
+            LTLog(@"Hooked HTSAccountService login gate");
+        }
+
+        Class gec = NSClassFromString(@"GECUserServiceImpl");
+        if (gec) {
+            o_gec_isLogin          = lt_swizzleInstance(gec, NSSelectorFromString(@"isLogin"),          (IMP)h_gec_isLogin);
+            o_gec_currentLoginUser = lt_swizzleInstance(gec, NSSelectorFromString(@"currentLoginUser"), (IMP)h_gec_currentLoginUser);
+            LTLog(@"Hooked GECUserServiceImpl login gate");
+        }
+
         LTLog(@"Larptok init complete");
     });
 }
